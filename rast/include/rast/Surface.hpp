@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Color.hpp"
+#include "Rect.hpp"
 
 #include <mdspan>
 #include <span>
@@ -23,6 +24,12 @@ public:
 
     int Width() const { return m_Width; }
     int Height() const { return m_Height; }
+
+    // The rectangle that covers every pixel of the surface.
+    Rect Bounds() const { return { 0, 0, m_Width, m_Height }; }
+
+    // Sets every pixel of the surface to the same color.
+    void Clear(Color color);
 
     // The pixels as a 2D grid.
     PixelView Pixels() { return PixelView{ m_Pixels.data(), m_Width, m_Height }; }

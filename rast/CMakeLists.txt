@@ -1,7 +1,10 @@
 add_library(rast STATIC
     include/rast/Color.hpp
+    include/rast/Rasterizer.hpp
+    include/rast/Rect.hpp
     include/rast/Surface.hpp
     include/rast/Window.hpp
+    src/Rasterizer.cpp
     src/Surface.cpp
     src/Window.cpp
 )

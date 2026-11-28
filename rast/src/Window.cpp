@@ -6,10 +6,18 @@
 #include <emscripten.h>
 #endif
 
+#include <algorithm>
+#include <cmath>
 #include <format>
 
 namespace rast
 {
+
+// The values of Key must match SDL's key codes.
+static_assert(static_cast<SDL_Keycode>(Key::F1) == SDLK_F1);
+static_assert(static_cast<SDL_Keycode>(Key::F2) == SDLK_F2);
+static_assert(static_cast<SDL_Keycode>(Key::F3) == SDLK_F3);
+static_assert(static_cast<SDL_Keycode>(Key::F4) == SDLK_F4);
 
 #ifdef __EMSCRIPTEN__
 // Waits until the browser is about to draw its next frame. This is the browser's VSync.
@@ -67,6 +75,8 @@ Window::~Window()
 
 bool Window::PollEvents()
 {
+    m_PressedKeys.clear();
+
     SDL_Event event;
     while (SDL_PollEvent(&event))
     {
@@ -80,6 +90,9 @@ bool Window::PollEvents()
         {
             continue;
         }
+
+        // Remember every key, so the program can ask for it with WasKeyPressed.
+        m_PressedKeys.push_back(static_cast<Key>(event.key.key));
 
         const bool alt = (event.key.mod & SDL_KMOD_ALT) != 0;
         if (event.key.key == SDLK_F11 || (event.key.key == SDLK_RETURN && alt))
@@ -192,6 +205,28 @@ void Window::SetFullscreen(bool fullscreen)
 bool Window::IsFullscreen() const
 {
     return (SDL_GetWindowFlags(m_Window.get()) & SDL_WINDOW_FULLSCREEN) != 0;
+}
+
+bool Window::WasKeyPressed(Key key) const
+{
+    return std::ranges::contains(m_PressedKeys, key);
+}
+
+Point Window::MousePosition() const
+{
+    // SDL gives the position in window coordinates...
+    float windowX = 0.0f;
+    float windowY = 0.0f;
+    SDL_GetMouseState(&windowX, &windowY);
+
+    // ...and the renderer converts it to surface coordinates, undoing the
+    // scaling and the black bars of SDL_SetRenderLogicalPresentation.
+    float x = 0.0f;
+    float y = 0.0f;
+    SDL_RenderCoordinatesFromWindow(m_Renderer.get(), windowX, windowY, &x, &y);
+
+    // The pixel that contains the point (x, y).
+    return { static_cast<int>(std::floor(x)), static_cast<int>(std::floor(y)) };
 }
 
 void Window::UpdateTitle()

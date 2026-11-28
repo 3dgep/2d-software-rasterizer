@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Rect.hpp"
 #include "Surface.hpp"
 
 #include <cstdint>
@@ -7,6 +8,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <vector>
 
 // Forward declarations, so this header does not need to include SDL.
 struct SDL_Window;
@@ -15,6 +17,16 @@ struct SDL_Texture;
 
 namespace rast
 {
+
+// The keys that a program can ask for. The values are SDL's key codes.
+// The F1-F4 keys are meant for debug overlays.
+enum class Key : std::uint32_t
+{
+    F1 = 0x4000003A,
+    F2 = 0x4000003B,
+    F3 = 0x4000003C,
+    F4 = 0x4000003D,
+};
 
 // An SDL3 window that shows a Surface on screen.
 //
@@ -46,6 +58,13 @@ public:
     void SetFullscreen(bool fullscreen);
     bool IsFullscreen() const;
 
+    // True if the key was pressed during the last call to PollEvents.
+    bool WasKeyPressed(Key key) const;
+
+    // The position of the mouse, in pixels of the last surface that was presented.
+    // It can be outside the surface, for example over the black bars.
+    Point MousePosition() const;
+
 private:
     Window() = default;
 
@@ -69,6 +88,9 @@ private:
 
     std::string m_Title;
     bool m_VSync = false;
+
+    // The keys that were pressed during the last call to PollEvents.
+    std::vector<Key> m_PressedKeys;
 
     // For the frame rate: the frames since m_FrameTimerStart (in nanoseconds).
     int m_FrameCount = 0;

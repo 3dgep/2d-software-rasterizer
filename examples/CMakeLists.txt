@@ -19,3 +19,4 @@ function(rast_add_example name)
 endfunction()
 
 add_subdirectory(part-01-framebuffer)
+add_subdirectory(part-02-clipping)
