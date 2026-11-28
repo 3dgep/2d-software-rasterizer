@@ -44,6 +44,16 @@ public:
     // p0 is drawn, but p1 is not, so lines that share an end point never draw it twice.
     void DrawLine(Point p0, Point p1, Color color);
 
+    // A circle's center is the corner between four pixels, and a pixel is inside the circle when
+    // its center is. So a circle with radius r is 2 * r pixels wide, like the Rect
+    // Rect::FromSize(center.x - radius, center.y - radius, 2 * radius, 2 * radius).
+
+    // Draws the outline of the circle: the outermost pixels of FillCircle, one pixel wide.
+    void DrawCircle(Point center, int radius, Color color);
+
+    // Fills every pixel inside the circle, one horizontal span per row.
+    void FillCircle(Point center, int radius, Color color);
+
 private:
     Surface* m_ColorTarget;
     std::optional<Rect> m_Scissor;

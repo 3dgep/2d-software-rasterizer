@@ -196,4 +196,124 @@ void Rasterizer::DrawLine(Point p0, Point p1, Color color)
     }
 }
 
+namespace
+{
+
+// The bounding box of a circle: the smallest Rect that contains all of its pixels.
+Rect CircleBounds(Point center, int radius)
+{
+    return Rect::FromSize(center.x - radius, center.y - radius, 2 * radius, 2 * radius);
+}
+
+// Walks one eighth of the circle's outline with the midpoint algorithm, and calls plot(x, y)
+// for that pixel and its mirror images in the seven other eighths.
+//
+// The pixel a columns right of the center and b rows below it has its center at
+// (a + 0.5, b + 0.5) from the circle's center. It's inside the circle when
+// (a + 0.5)^2 + (b + 0.5)^2 < r^2, which is (2a + 1)^2 + (2b + 1)^2 < 4r^2 in integers.
+template <typename Plot>
+void WalkCircleOutline(Point center, int radius, Plot plot)
+{
+    // Mirroring a pixel offset a across the center gives the offset -1 - a, so the pixel
+    // a columns right of the center mirrors to the pixel a + 1 columns left of it.
+    auto plotMirrored = [&](int a, int b) {
+        plot(center.x + a, center.y + b);
+        plot(center.x - 1 - a, center.y + b);
+        plot(center.x + a, center.y - 1 - b);
+        plot(center.x - 1 - a, center.y - 1 - b);
+    };
+
+    // Start at the bottom of the circle (a = 0, b = r - 1) and walk right until the diagonal (a = b).
+    int a = 0;
+    int b = radius - 1;
+    // d = (2a + 1)^2 + (2b + 1)^2 - 4r^2: negative while the pixel (a, b) is inside the circle.
+    std::int64_t d = 2 - 4 * std::int64_t{ radius };
+
+    while (a <= b)
+    {
+        plotMirrored(a, b);
+        if (a != b)
+        {
+            plotMirrored(b, a); // The mirror image across the diagonal (unless it's the same pixel).
+        }
+
+        // One column to the right: (2a + 3)^2 - (2a + 1)^2 = 8(a + 1).
+        ++a;
+        d += 8 * std::int64_t{ a };
+
+        // If that pixel is outside the circle, take the one below it: (2b - 1)^2 - (2b + 1)^2 = -8b.
+        if (d >= 0)
+        {
+            d -= 8 * std::int64_t{ b };
+            --b;
+        }
+    }
+}
+
+} // namespace
+
+void Rasterizer::DrawCircle(Point center, int radius, Color color)
+{
+    if (radius <= 0)
+    {
+        return;
+    }
+
+    // Clip with the bounding box: draw nothing, draw without checks, or check every pixel.
+    const Rect bounds = CircleBounds(center, radius);
+    const Rect clip = ClipRect();
+    const Rect visible = Intersect(bounds, clip);
+    if (visible.IsEmpty())
+    {
+        return;
+    }
+
+    auto pixels = m_ColorTarget->Pixels();
+    if (visible == bounds)
+    {
+        WalkCircleOutline(center, radius, [&](int x, int y) { pixels[x, y] = color; });
+    }
+    else
+    {
+        WalkCircleOutline(center, radius, [&](int x, int y) {
+            if (clip.Contains({ x, y }))
+            {
+                pixels[x, y] = color;
+            }
+        });
+    }
+}
+
+void Rasterizer::FillCircle(Point center, int radius, Color color)
+{
+    if (radius <= 0 || Intersect(CircleBounds(center, radius), ClipRect()).IsEmpty())
+    {
+        return;
+    }
+
+    // Walk down from the middle row (b = 0) to the bottom row (b = r - 1). Each row is a span
+    // from w + 1 pixels left of the center to w pixels right of it, where w is the offset of
+    // the outermost pixel inside the circle. The same span is mirrored to the row above the center.
+    int w = radius - 1;
+    // d = (2w + 1)^2 + (2b + 1)^2 - 4r^2 for the pixel (w, b), with b = 0.
+    std::int64_t d = 2 - 4 * std::int64_t{ radius };
+
+    for (int b = 0; b < radius; ++b)
+    {
+        // Move w inwards until the pixel (w, b) is inside the circle: (2w - 1)^2 - (2w + 1)^2 = -8w.
+        while (d >= 0)
+        {
+            d -= 8 * std::int64_t{ w };
+            --w;
+        }
+
+        // FillRect clips each span, so a span that's outside the clip rectangle costs almost nothing.
+        FillRect({ center.x - 1 - w, center.y + b, center.x + w + 1, center.y + b + 1 }, color);
+        FillRect({ center.x - 1 - w, center.y - 1 - b, center.x + w + 1, center.y - b }, color);
+
+        // One row down: (2b + 3)^2 - (2b + 1)^2 = 8(b + 1).
+        d += 8 * std::int64_t{ b + 1 };
+    }
+}
+
 } // namespace rast
