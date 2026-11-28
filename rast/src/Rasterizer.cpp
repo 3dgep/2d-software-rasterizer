@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <limits>
+#include <optional>
 #include <utility>
 
 namespace rast
@@ -357,6 +358,7 @@ struct Edge
     std::int64_t value; // At the center of the first pixel, with the fill rule's bias.
     std::int64_t stepX; // Added for every pixel to the right.
     std::int64_t stepY; // Added for every pixel down.
+    std::int64_t bias;  // The fill rule's bias in value: 0 or -1.
 };
 
 // The edge from a to b, of a triangle whose vertices go clockwise on the screen, starting at the
@@ -373,36 +375,49 @@ Edge MakeEdge(FixedPoint a, FixedPoint b, FixedPoint start)
     const bool leftEdge = dy < 0;
     const std::int64_t bias = topEdge || leftEdge ? 0 : -1;
 
-    return { EdgeFunction(a, b, start) + bias, -dy * SubpixelScale, dx * SubpixelScale };
+    return { EdgeFunction(a, b, start) + bias, -dy * SubpixelScale, dx * SubpixelScale, bias };
 }
 
-} // namespace
+// Everything that FillTriangle needs to know about a triangle before it visits the pixels.
+struct TriangleSetup
+{
+    Rect box;          // The pixels to visit: the bounding box, clipped to the clip rectangle.
+    Edge e0;           // Edge i is the edge opposite vertex i,
+    Edge e1;           // starting at the center of the box's top-left pixel.
+    Edge e2;
+    std::int64_t area; // Twice the area, in fixed-point units. Always positive here.
+    bool swapped;      // Whether v1 and v2 were swapped to make the vertices go clockwise.
+};
 
-void Rasterizer::FillTriangle(Vec2 v0, Vec2 v1, Vec2 v2, Color color)
+// Snaps the vertices, culls the triangle, makes its vertices go clockwise, and clips its
+// bounding box. Returns nothing when there are no pixels to visit.
+std::optional<TriangleSetup> SetupTriangle(Vec2 v0, Vec2 v1, Vec2 v2, const Rect& clip, FrontFace frontFace,
+                                           CullMode cullMode)
 {
     FixedPoint p0 = Snap(v0);
     FixedPoint p1 = Snap(v1);
     FixedPoint p2 = Snap(v2);
 
     // Twice the area of the triangle. Positive when its vertices go clockwise on the screen.
-    const std::int64_t area = EdgeFunction(p0, p1, p2);
+    std::int64_t area = EdgeFunction(p0, p1, p2);
     if (area == 0)
     {
-        return; // The vertices are on one line: the triangle has no inside.
+        return std::nullopt; // The vertices are on one line: the triangle has no inside.
     }
 
     // Front-facing or back-facing, and culled or not.
     const bool clockwise = area > 0;
-    const bool frontFacing = clockwise == (m_FrontFace == FrontFace::Clockwise);
-    if ((m_CullMode == CullMode::Front && frontFacing) || (m_CullMode == CullMode::Back && !frontFacing))
+    const bool frontFacing = clockwise == (frontFace == FrontFace::Clockwise);
+    if ((cullMode == CullMode::Front && frontFacing) || (cullMode == CullMode::Back && !frontFacing))
     {
-        return;
+        return std::nullopt;
     }
 
     // From here on, the vertices always go clockwise.
     if (!clockwise)
     {
         std::swap(p1, p2);
+        area = -area;
     }
 
     // The bounding box of the triangle, in whole pixels, clipped to the clip rectangle.
@@ -410,32 +425,41 @@ void Rasterizer::FillTriangle(Vec2 v0, Vec2 v1, Vec2 v2, Color color)
                        static_cast<int>(FloorDiv(std::min({ p0.y, p1.y, p2.y }), SubpixelScale)),
                        static_cast<int>(CeilDiv(std::max({ p0.x, p1.x, p2.x }), SubpixelScale)),
                        static_cast<int>(CeilDiv(std::max({ p0.y, p1.y, p2.y }), SubpixelScale)) };
-    const Rect box = Intersect(bounds, ClipRect());
+    const Rect box = Intersect(bounds, clip);
     if (box.IsEmpty())
     {
-        return;
+        return std::nullopt;
     }
 
     // Edge i is the edge opposite vertex i. Each one starts at the center of the box's top-left pixel.
     const FixedPoint start{ box.left * SubpixelScale + HalfPixel, box.top * SubpixelScale + HalfPixel };
-    Edge e0 = MakeEdge(p1, p2, start);
-    Edge e1 = MakeEdge(p2, p0, start);
-    Edge e2 = MakeEdge(p0, p1, start);
+    return TriangleSetup{ box, MakeEdge(p1, p2, start), MakeEdge(p2, p0, start), MakeEdge(p0, p1, start), area,
+                          !clockwise };
+}
 
-    auto pixels = m_ColorTarget->Pixels();
-    for (int y = box.top; y < box.bottom; ++y)
+// Visits every pixel of the setup's box, and writes shade(w0, w1, w2) to the pixels whose
+// center is inside the triangle. w0, w1 and w2 are the edge functions at the pixel center,
+// without the fill rule's bias, so they are exactly proportional to the barycentric coordinates.
+template <typename Shade>
+void RasterizeTriangle(TriangleSetup setup, PixelView pixels, Shade shade)
+{
+    Edge& e0 = setup.e0;
+    Edge& e1 = setup.e1;
+    Edge& e2 = setup.e2;
+
+    for (int y = setup.box.top; y < setup.box.bottom; ++y)
     {
         // The values at the first pixel of this row.
         std::int64_t w0 = e0.value;
         std::int64_t w1 = e1.value;
         std::int64_t w2 = e2.value;
 
-        for (int x = box.left; x < box.right; ++x)
+        for (int x = setup.box.left; x < setup.box.right; ++x)
         {
             // The pixel center is inside when it's on the inside of all three edges.
             if (w0 >= 0 && w1 >= 0 && w2 >= 0)
             {
-                pixels[x, y] = color;
+                pixels[x, y] = shade(w0 - e0.bias, w1 - e1.bias, w2 - e2.bias);
             }
 
             w0 += e0.stepX;
@@ -447,6 +471,55 @@ void Rasterizer::FillTriangle(Vec2 v0, Vec2 v1, Vec2 v2, Color color)
         e1.value += e1.stepY;
         e2.value += e2.stepY;
     }
+}
+
+// The color of a pixel with the barycentric coordinates l0, l1 and l2: the weighted sum of the
+// three vertex colors, channel by channel, rounded to the nearest whole number.
+Color Interpolate(Color c0, Color c1, Color c2, float l0, float l1, float l2)
+{
+    auto channel = [&](std::uint8_t a, std::uint8_t b, std::uint8_t c) {
+        const float value = l0 * static_cast<float>(a) + l1 * static_cast<float>(b) + l2 * static_cast<float>(c);
+        return static_cast<std::uint8_t>(std::clamp(value, 0.0f, 255.0f) + 0.5f);
+    };
+    return Color{ channel(c0.R(), c1.R(), c2.R()), channel(c0.G(), c1.G(), c2.G()),
+                  channel(c0.B(), c1.B(), c2.B()), channel(c0.A(), c1.A(), c2.A()) };
+}
+
+} // namespace
+
+void Rasterizer::FillTriangle(Vec2 v0, Vec2 v1, Vec2 v2, Color color)
+{
+    const auto setup = SetupTriangle(v0, v1, v2, ClipRect(), m_FrontFace, m_CullMode);
+    if (!setup)
+    {
+        return;
+    }
+
+    // Every pixel gets the same color, so the shading ignores the edge functions.
+    RasterizeTriangle(*setup, m_ColorTarget->Pixels(), [=](std::int64_t, std::int64_t, std::int64_t) { return color; });
+}
+
+void Rasterizer::FillTriangle(const Vertex& v0, const Vertex& v1, const Vertex& v2)
+{
+    const auto setup = SetupTriangle(v0.position, v1.position, v2.position, ClipRect(), m_FrontFace, m_CullMode);
+    if (!setup)
+    {
+        return;
+    }
+
+    // The colors in the same order as the setup's vertices, which may have swapped v1 and v2.
+    const Color c0 = v0.color;
+    const Color c1 = setup->swapped ? v2.color : v1.color;
+    const Color c2 = setup->swapped ? v1.color : v2.color;
+
+    // The barycentric coordinate of vertex i is the edge function opposite it, divided by the area.
+    const float inverseArea = 1.0f / static_cast<float>(setup->area);
+    RasterizeTriangle(*setup, m_ColorTarget->Pixels(), [=](std::int64_t w0, std::int64_t w1, std::int64_t w2) {
+        const float l0 = static_cast<float>(w0) * inverseArea;
+        const float l1 = static_cast<float>(w1) * inverseArea;
+        const float l2 = static_cast<float>(w2) * inverseArea;
+        return Interpolate(c0, c1, c2, l0, l1, l2);
+    });
 }
 
 } // namespace rast

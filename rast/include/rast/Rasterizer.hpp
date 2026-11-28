@@ -4,6 +4,7 @@
 #include "Rect.hpp"
 #include "Surface.hpp"
 #include "Vec2.hpp"
+#include "Vertex.hpp"
 
 #include <optional>
 
@@ -84,6 +85,11 @@ public:
     // 1/256 of a pixel. Pixel centers exactly on an edge follow the top-left rule, so triangles
     // that share an edge never leave a gap between them, and never draw a pixel twice.
     void FillTriangle(Vec2 v0, Vec2 v1, Vec2 v2, Color color);
+
+    // Fills the triangle like the function above, but blends the colors of the three vertices
+    // across it (Gouraud shading): every pixel gets the vertex colors, weighted by its
+    // barycentric coordinates.
+    void FillTriangle(const Vertex& v0, const Vertex& v1, const Vertex& v2);
 
 private:
     Surface* m_ColorTarget;

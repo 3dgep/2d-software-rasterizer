@@ -4,6 +4,7 @@ add_library(rast STATIC
     include/rast/Rect.hpp
     include/rast/Surface.hpp
     include/rast/Vec2.hpp
+    include/rast/Vertex.hpp
     include/rast/Window.hpp
     src/Rasterizer.cpp
     src/Surface.cpp
