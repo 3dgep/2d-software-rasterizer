@@ -40,6 +40,10 @@ public:
     // Draws the outline of the rectangle, one pixel wide, inside the rectangle.
     void DrawRect(const Rect& rect, Color color);
 
+    // Draws a line from p0 to p1 with Bresenham's algorithm. Like a Rect, the line is half-open:
+    // p0 is drawn, but p1 is not, so lines that share an end point never draw it twice.
+    void DrawLine(Point p0, Point p1, Color color);
+
 private:
     Surface* m_ColorTarget;
     std::optional<Rect> m_Scissor;

@@ -20,3 +20,4 @@ endfunction()
 
 add_subdirectory(part-01-framebuffer)
 add_subdirectory(part-02-clipping)
+add_subdirectory(part-03-lines)
