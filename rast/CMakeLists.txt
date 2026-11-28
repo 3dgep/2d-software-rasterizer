@@ -1,4 +1,5 @@
 add_library(rast STATIC
+    include/rast/Blend.hpp
     include/rast/Color.hpp
     include/rast/Rasterizer.hpp
     include/rast/Rect.hpp
@@ -7,6 +8,7 @@ add_library(rast STATIC
     include/rast/Vec2.hpp
     include/rast/Vertex.hpp
     include/rast/Window.hpp
+    src/Blend.cpp
     src/Rasterizer.cpp
     src/Sampler.cpp
     src/Surface.cpp

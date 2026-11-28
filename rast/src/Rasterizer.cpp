@@ -11,6 +11,38 @@
 namespace rast
 {
 
+namespace
+{
+
+// Writes a color into a pixel of the color target: blended with the pixel's color,
+// or replacing it when blending is off.
+void WritePixel(Color& pixel, Color color, const BlendState& state, PixelFormat format)
+{
+    pixel = state.blendEnable ? Blend(color, pixel, state, format) : color;
+}
+
+// Whether blending this color gives the color itself, whatever the destination. Then the pixels can
+// simply be filled with it. That's the case without blending, and when the blend adds all of the
+// source to none of the destination, like an opaque color with BlendState::AlphaBlend.
+bool IsCopy(Color color, const BlendState& state)
+{
+    if (!state.blendEnable)
+    {
+        return true;
+    }
+    const bool opaque = color.A() == 255;
+    auto allOfSource = [&](BlendFactor f) {
+        return f == BlendFactor::One || (f == BlendFactor::SrcAlpha && opaque);
+    };
+    auto noneOfDest = [&](BlendFactor f) {
+        return f == BlendFactor::Zero || (f == BlendFactor::InvSrcAlpha && opaque);
+    };
+    return state.blendOp == BlendOp::Add && state.blendOpAlpha == BlendOp::Add && allOfSource(state.srcBlend) &&
+           allOfSource(state.srcBlendAlpha) && noneOfDest(state.destBlend) && noneOfDest(state.destBlendAlpha);
+}
+
+} // namespace
+
 Rasterizer::Rasterizer(Surface& colorTarget)
     : m_ColorTarget{ &colorTarget }
 {}
@@ -53,7 +85,7 @@ void Rasterizer::SetPixel(Point point, Color color)
 {
     if (ClipRect().Contains(point))
     {
-        m_ColorTarget->Pixels()[point.x, point.y] = color;
+        WritePixel(m_ColorTarget->Pixels()[point.x, point.y], color, m_BlendState, m_ColorTarget->Format());
     }
 }
 
@@ -67,10 +99,24 @@ void Rasterizer::FillRect(const Rect& rect, Color color)
     }
 
     auto pixels = m_ColorTarget->Pixels();
+    if (IsCopy(color, m_BlendState))
+    {
+        for (int y = clipped.top; y < clipped.bottom; ++y)
+        {
+            // The pixels of one row are next to each other in memory.
+            std::fill_n(&pixels[clipped.left, y], clipped.Width(), color);
+        }
+        return;
+    }
+
+    // Blending: every pixel gets its own result, because every pixel has its own destination color.
+    const PixelFormat format = m_ColorTarget->Format();
     for (int y = clipped.top; y < clipped.bottom; ++y)
     {
-        // The pixels of one row are next to each other in memory.
-        std::fill_n(&pixels[clipped.left, y], clipped.Width(), color);
+        for (int x = clipped.left; x < clipped.right; ++x)
+        {
+            WritePixel(pixels[x, y], color, m_BlendState, format);
+        }
     }
 }
 
@@ -176,16 +222,11 @@ void Rasterizer::DrawLine(Point p0, Point p1, Color color)
     int minor = minorStart + minorSign * static_cast<int>(k);
 
     auto pixels = m_ColorTarget->Pixels();
+    const PixelFormat format = m_ColorTarget->Format();
     for (std::int64_t step = first; step < last; ++step)
     {
-        if (xMajor)
-        {
-            pixels[major, minor] = color;
-        }
-        else
-        {
-            pixels[minor, major] = color;
-        }
+        Color& pixel = xMajor ? pixels[major, minor] : pixels[minor, major];
+        WritePixel(pixel, color, m_BlendState, format);
 
         // One step along the major axis. When the error becomes 0 or more,
         // the line has moved half a pixel or more along the minor axis.
@@ -272,16 +313,17 @@ void Rasterizer::DrawCircle(Point center, int radius, Color color)
     }
 
     auto pixels = m_ColorTarget->Pixels();
+    const PixelFormat format = m_ColorTarget->Format();
     if (visible == bounds)
     {
-        WalkCircleOutline(center, radius, [&](int x, int y) { pixels[x, y] = color; });
+        WalkCircleOutline(center, radius, [&](int x, int y) { WritePixel(pixels[x, y], color, m_BlendState, format); });
     }
     else
     {
         WalkCircleOutline(center, radius, [&](int x, int y) {
             if (clip.Contains({ x, y }))
             {
-                pixels[x, y] = color;
+                WritePixel(pixels[x, y], color, m_BlendState, format);
             }
         });
     }
@@ -437,13 +479,15 @@ std::optional<TriangleSetup> SetupTriangle(Vec2 v0, Vec2 v1, Vec2 v2, const Rect
                           !clockwise };
 }
 
-// Visits every pixel of the setup's box, and writes shade(w0, w1, w2) to the pixels whose
-// center is inside the triangle. w0, w1 and w2 are the edge functions at the pixel center,
-// without the fill rule's bias, so they are exactly proportional to the barycentric coordinates.
+// Visits every pixel of the setup's box, and writes shade(w0, w1, w2), blended with the blend state,
+// to the pixels whose center is inside the triangle. w0, w1 and w2 are the edge functions at the
+// pixel center, without the fill rule's bias, so they are exactly proportional to the barycentric
+// coordinates.
 // shade can return std::nullopt instead of a color to discard the pixel: then the pixel keeps
 // the color it has.
 template <typename Shade>
-void RasterizeTriangle(TriangleSetup setup, PixelView pixels, Shade shade)
+void RasterizeTriangle(TriangleSetup setup, PixelView pixels, const BlendState& blendState, PixelFormat format,
+                       Shade shade)
 {
     Edge& e0 = setup.e0;
     Edge& e1 = setup.e1;
@@ -463,7 +507,7 @@ void RasterizeTriangle(TriangleSetup setup, PixelView pixels, Shade shade)
             {
                 if (const std::optional<Color> color = shade(w0 - e0.bias, w1 - e1.bias, w2 - e2.bias))
                 {
-                    pixels[x, y] = *color;
+                    WritePixel(pixels[x, y], *color, blendState, format);
                 }
             }
 
@@ -509,7 +553,8 @@ void Rasterizer::FillTriangle(Vec2 v0, Vec2 v1, Vec2 v2, Color color)
     }
 
     // Every pixel gets the same color, so the shading ignores the edge functions.
-    RasterizeTriangle(*setup, m_ColorTarget->Pixels(), [=](std::int64_t, std::int64_t, std::int64_t) { return color; });
+    RasterizeTriangle(*setup, m_ColorTarget->Pixels(), m_BlendState, m_ColorTarget->Format(),
+                      [=](std::int64_t, std::int64_t, std::int64_t) { return color; });
 }
 
 void Rasterizer::FillTriangle(const Vertex& v0, const Vertex& v1, const Vertex& v2)
@@ -527,12 +572,13 @@ void Rasterizer::FillTriangle(const Vertex& v0, const Vertex& v1, const Vertex& 
 
     // The barycentric coordinate of vertex i is the edge function opposite it, divided by the area.
     const float inverseArea = 1.0f / static_cast<float>(setup->area);
-    RasterizeTriangle(*setup, m_ColorTarget->Pixels(), [=](std::int64_t w0, std::int64_t w1, std::int64_t w2) {
+    auto shade = [=](std::int64_t w0, std::int64_t w1, std::int64_t w2) {
         const float l0 = static_cast<float>(w0) * inverseArea;
         const float l1 = static_cast<float>(w1) * inverseArea;
         const float l2 = static_cast<float>(w2) * inverseArea;
         return Interpolate(c0, c1, c2, l0, l1, l2);
-    });
+    };
+    RasterizeTriangle(*setup, m_ColorTarget->Pixels(), m_BlendState, m_ColorTarget->Format(), shade);
 }
 
 void Rasterizer::FillTriangle(const Vertex& v0, const Vertex& v1, const Vertex& v2, const Surface& texture,
@@ -548,25 +594,28 @@ void Rasterizer::FillTriangle(const Vertex& v0, const Vertex& v1, const Vertex& 
     const Vertex& s1 = setup->swapped ? v2 : v1;
     const Vertex& s2 = setup->swapped ? v1 : v2;
 
+    // The alpha test is only needed without blending.
+    const bool alphaTest = !m_BlendState.blendEnable;
+
     const float inverseArea = 1.0f / static_cast<float>(setup->area);
-    RasterizeTriangle(*setup, m_ColorTarget->Pixels(),
-                      [&](std::int64_t w0, std::int64_t w1, std::int64_t w2) -> std::optional<Color> {
-                          const float l0 = static_cast<float>(w0) * inverseArea;
-                          const float l1 = static_cast<float>(w1) * inverseArea;
-                          const float l2 = static_cast<float>(w2) * inverseArea;
+    auto shade = [&](std::int64_t w0, std::int64_t w1, std::int64_t w2) -> std::optional<Color> {
+        const float l0 = static_cast<float>(w0) * inverseArea;
+        const float l1 = static_cast<float>(w1) * inverseArea;
+        const float l2 = static_cast<float>(w2) * inverseArea;
 
-                          // The texture coordinate of the pixel, interpolated like the colors.
-                          const Vec2 texCoord = l0 * v0.texCoord + l1 * s1.texCoord + l2 * s2.texCoord;
-                          const Color texel = Sample(texture, sampler, texCoord);
-                          const Color color = Modulate(texel, Interpolate(v0.color, s1.color, s2.color, l0, l1, l2));
+        // The texture coordinate of the pixel, interpolated like the colors.
+        const Vec2 texCoord = l0 * v0.texCoord + l1 * s1.texCoord + l2 * s2.texCoord;
+        const Color texel = Sample(texture, sampler, texCoord);
+        const Color color = Modulate(texel, Interpolate(v0.color, s1.color, s2.color, l0, l1, l2));
 
-                          // The alpha test: a pixel that is more transparent than opaque is discarded.
-                          if (color.A() < 128)
-                          {
-                              return std::nullopt;
-                          }
-                          return color;
-                      });
+        // The alpha test: a pixel that is more transparent than opaque is discarded.
+        if (alphaTest && color.A() < 128)
+        {
+            return std::nullopt;
+        }
+        return color;
+    };
+    RasterizeTriangle(*setup, m_ColorTarget->Pixels(), m_BlendState, m_ColorTarget->Format(), shade);
 }
 
 } // namespace rast

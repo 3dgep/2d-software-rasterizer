@@ -14,9 +14,10 @@
 namespace rast
 {
 
-Surface::Surface(int width, int height)
+Surface::Surface(int width, int height, PixelFormat format)
     : m_Width{ width }
     , m_Height{ height }
+    , m_Format{ format }
     , m_Pixels(static_cast<std::size_t>(width) * static_cast<std::size_t>(height))
 {
     assert(width > 0 && height > 0);

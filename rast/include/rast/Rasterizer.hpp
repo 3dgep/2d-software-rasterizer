@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Blend.hpp"
 #include "Color.hpp"
 #include "Rect.hpp"
 #include "Sampler.hpp"
@@ -57,7 +58,13 @@ public:
     void SetCullMode(CullMode cullMode) { m_CullMode = cullMode; }
     CullMode GetCullMode() const { return m_CullMode; }
 
-    // Sets every pixel inside the clip rectangle to the same color.
+    // How everything that is drawn after this is blended with the color target. BlendState::Opaque()
+    // (no blending) by default. Whether the blending happens in linear light depends on the format
+    // of the color target, like on a GPU.
+    void SetBlendState(const BlendState& blendState) { m_BlendState = blendState; }
+    const BlendState& GetBlendState() const { return m_BlendState; }
+
+    // Sets every pixel inside the clip rectangle to the same color, without blending.
     void Clear(Color color);
 
     void SetPixel(Point point, Color color);
@@ -96,6 +103,7 @@ public:
     // (the vertices' texture coordinates, weighted by its barycentric coordinates), multiplied
     // by its Gouraud-shaded vertex color. The alpha test skips the pixels whose alpha is below
     // one half: they keep the color they have, so the transparent parts of a sprite stay invisible.
+    // With blending, there's no alpha test: the alpha of the pixels blends them with the color target.
     void FillTriangle(const Vertex& v0, const Vertex& v1, const Vertex& v2, const Surface& texture,
                       const Sampler& sampler = {});
 
@@ -104,6 +112,7 @@ private:
     std::optional<Rect> m_Scissor;
     FrontFace m_FrontFace = FrontFace::Clockwise;
     CullMode m_CullMode = CullMode::None;
+    BlendState m_BlendState;
 };
 
 } // namespace rast

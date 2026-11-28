@@ -17,13 +17,21 @@ namespace rast
 using PixelView = std::mdspan<Color, std::dextents<int, 2>, std::layout_left>;
 using ConstPixelView = std::mdspan<const Color, std::dextents<int, 2>, std::layout_left>;
 
+// What the bytes of the pixels mean. Both formats store 0xAARRGGBB numbers, which are the bytes
+// blue, green, red, alpha in memory (on little-endian CPUs), like the DXGI formats with these names.
+enum class PixelFormat
+{
+    B8G8R8A8Unorm,     // The bytes are blended as they are.
+    B8G8R8A8UnormSrgb, // The red, green and blue bytes are sRGB: they're blended in linear light.
+};
+
 // A 2D grid of pixels that lives in CPU memory.
 // We draw into a Surface, and the Window shows it on screen.
 // A Surface can also be a texture: an image that we draw onto triangles.
 class Surface
 {
 public:
-    Surface(int width, int height);
+    Surface(int width, int height, PixelFormat format = PixelFormat::B8G8R8A8Unorm);
 
     // Loads an image file (PNG, JPEG, BMP, TGA, ...) into a new surface.
     // Returns a message that says what went wrong when the file can't be loaded.
@@ -31,6 +39,7 @@ public:
 
     int Width() const { return m_Width; }
     int Height() const { return m_Height; }
+    PixelFormat Format() const { return m_Format; }
 
     // The rectangle that covers every pixel of the surface.
     Rect Bounds() const { return { 0, 0, m_Width, m_Height }; }
@@ -49,6 +58,7 @@ public:
 private:
     int m_Width;
     int m_Height;
+    PixelFormat m_Format;
     std::vector<Color> m_Pixels;
 };
 
