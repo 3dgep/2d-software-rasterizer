@@ -14,10 +14,21 @@ namespace rast
 {
 
 // The values of Key must match SDL's key codes.
+static_assert(static_cast<SDL_Keycode>(Key::A) == SDLK_A);
+static_assert(static_cast<SDL_Keycode>(Key::D) == SDLK_D);
+static_assert(static_cast<SDL_Keycode>(Key::E) == SDLK_E);
+static_assert(static_cast<SDL_Keycode>(Key::Q) == SDLK_Q);
+static_assert(static_cast<SDL_Keycode>(Key::R) == SDLK_R);
+static_assert(static_cast<SDL_Keycode>(Key::S) == SDLK_S);
+static_assert(static_cast<SDL_Keycode>(Key::W) == SDLK_W);
 static_assert(static_cast<SDL_Keycode>(Key::F1) == SDLK_F1);
 static_assert(static_cast<SDL_Keycode>(Key::F2) == SDLK_F2);
 static_assert(static_cast<SDL_Keycode>(Key::F3) == SDLK_F3);
 static_assert(static_cast<SDL_Keycode>(Key::F4) == SDLK_F4);
+static_assert(static_cast<SDL_Keycode>(Key::Right) == SDLK_RIGHT);
+static_assert(static_cast<SDL_Keycode>(Key::Left) == SDLK_LEFT);
+static_assert(static_cast<SDL_Keycode>(Key::Down) == SDLK_DOWN);
+static_assert(static_cast<SDL_Keycode>(Key::Up) == SDLK_UP);
 
 #ifdef __EMSCRIPTEN__
 // Waits until the browser is about to draw its next frame. This is the browser's VSync.
@@ -76,6 +87,7 @@ Window::~Window()
 bool Window::PollEvents()
 {
     m_PressedKeys.clear();
+    m_MouseWheel = 0.0f;
 
     SDL_Event event;
     while (SDL_PollEvent(&event))
@@ -83,6 +95,14 @@ bool Window::PollEvents()
         if (event.type == SDL_EVENT_QUIT)
         {
             return false;
+        }
+
+        if (event.type == SDL_EVENT_MOUSE_WHEEL)
+        {
+            // Some mice turn the other way when the system's "natural scrolling" is on.
+            const float notches = event.wheel.y;
+            m_MouseWheel += event.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -notches : notches;
+            continue;
         }
 
         // Ignore the repeated key presses of a key that is held down.
@@ -210,6 +230,14 @@ bool Window::IsFullscreen() const
 bool Window::WasKeyPressed(Key key) const
 {
     return std::ranges::contains(m_PressedKeys, key);
+}
+
+bool Window::IsKeyDown(Key key) const
+{
+    // SDL keeps the state of every key, by scancode: the position of the key on the keyboard.
+    // A key code is what the key means in the keyboard layout, so look up the key that has it.
+    const SDL_Scancode scancode = SDL_GetScancodeFromKey(static_cast<SDL_Keycode>(key), nullptr);
+    return scancode != SDL_SCANCODE_UNKNOWN && SDL_GetKeyboardState(nullptr)[scancode];
 }
 
 Point Window::MousePosition() const

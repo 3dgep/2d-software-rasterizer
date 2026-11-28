@@ -13,6 +13,10 @@ struct Vec2
     constexpr Vec2 operator+(Vec2 other) const { return { x + other.x, y + other.y }; }
     constexpr Vec2 operator-(Vec2 other) const { return { x - other.x, y - other.y }; }
     constexpr Vec2 operator*(float scale) const { return { x * scale, y * scale }; }
+    constexpr Vec2 operator-() const { return { -x, -y }; }
+
+    constexpr Vec2& operator+=(Vec2 other) { return *this = *this + other; }
+    constexpr Vec2& operator-=(Vec2 other) { return *this = *this - other; }
 
     constexpr bool operator==(const Vec2&) const = default;
 };

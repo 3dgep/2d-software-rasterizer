@@ -18,14 +18,26 @@ struct SDL_Texture;
 namespace rast
 {
 
-// The keys that a program can ask for. The values are SDL's key codes.
+// The keys that a program can ask for. The values are SDL's key codes:
+// a letter is its lowercase character, and the other keys have bit 30 set.
 // The F1-F4 keys are meant for debug overlays.
 enum class Key : std::uint32_t
 {
+    A = 'a',
+    D = 'd',
+    E = 'e',
+    Q = 'q',
+    R = 'r',
+    S = 's',
+    W = 'w',
     F1 = 0x4000003A,
     F2 = 0x4000003B,
     F3 = 0x4000003C,
     F4 = 0x4000003D,
+    Right = 0x4000004F,
+    Left = 0x40000050,
+    Down = 0x40000051,
+    Up = 0x40000052,
 };
 
 // An SDL3 window that shows a Surface on screen.
@@ -61,6 +73,13 @@ public:
     // True if the key was pressed during the last call to PollEvents.
     bool WasKeyPressed(Key key) const;
 
+    // True while the key is held down.
+    bool IsKeyDown(Key key) const;
+
+    // How far the mouse wheel turned during the last call to PollEvents, in notches:
+    // positive away from the user, negative toward the user.
+    float MouseWheel() const { return m_MouseWheel; }
+
     // The position of the mouse, in pixels of the last surface that was presented.
     // It can be outside the surface, for example over the black bars.
     Point MousePosition() const;
@@ -91,6 +110,8 @@ private:
 
     // The keys that were pressed during the last call to PollEvents.
     std::vector<Key> m_PressedKeys;
+    // How far the mouse wheel turned during the last call to PollEvents.
+    float m_MouseWheel = 0.0f;
 
     // For the frame rate: the frames since m_FrameTimerStart (in nanoseconds).
     int m_FrameCount = 0;
