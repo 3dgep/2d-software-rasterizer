@@ -3,8 +3,10 @@
 #include "Color.hpp"
 #include "Rect.hpp"
 
+#include <expected>
 #include <mdspan>
 #include <span>
+#include <string>
 #include <vector>
 
 namespace rast
@@ -17,10 +19,15 @@ using ConstPixelView = std::mdspan<const Color, std::dextents<int, 2>, std::layo
 
 // A 2D grid of pixels that lives in CPU memory.
 // We draw into a Surface, and the Window shows it on screen.
+// A Surface can also be a texture: an image that we draw onto triangles.
 class Surface
 {
 public:
     Surface(int width, int height);
+
+    // Loads an image file (PNG, JPEG, BMP, TGA, ...) into a new surface.
+    // Returns a message that says what went wrong when the file can't be loaded.
+    static std::expected<Surface, std::string> Load(const std::string& path);
 
     int Width() const { return m_Width; }
     int Height() const { return m_Height; }

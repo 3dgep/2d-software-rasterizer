@@ -26,6 +26,20 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(SDL3)
 
+# stb_image loads image files (PNG, JPEG, BMP, TGA, ...) into memory.
+# stb has no CMake project and no releases, so we download a fixed commit
+# and make an interface library for its folder of headers.
+FetchContent_Declare(
+    stb
+    URL https://github.com/nothings/stb/archive/6b5799bae8a1fe3792691ef4b72ae26434c3e799.zip
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+)
+FetchContent_MakeAvailable(stb)
+
+add_library(stb INTERFACE)
+# SYSTEM: the compiler doesn't warn about code in these headers, because it isn't ours.
+target_include_directories(stb SYSTEM INTERFACE ${stb_SOURCE_DIR})
+
 # Warnings are errors waiting to happen, so we ask for all of them.
 function(rast_set_warnings target)
     if(MSVC)

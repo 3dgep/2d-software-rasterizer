@@ -2,6 +2,7 @@
 
 #include "Color.hpp"
 #include "Rect.hpp"
+#include "Sampler.hpp"
 #include "Surface.hpp"
 #include "Vec2.hpp"
 #include "Vertex.hpp"
@@ -90,6 +91,13 @@ public:
     // across it (Gouraud shading): every pixel gets the vertex colors, weighted by its
     // barycentric coordinates.
     void FillTriangle(const Vertex& v0, const Vertex& v1, const Vertex& v2);
+
+    // Fills the triangle with a texture. Every pixel gets the texel at its texture coordinate
+    // (the vertices' texture coordinates, weighted by its barycentric coordinates), multiplied
+    // by its Gouraud-shaded vertex color. The alpha test skips the pixels whose alpha is below
+    // one half: they keep the color they have, so the transparent parts of a sprite stay invisible.
+    void FillTriangle(const Vertex& v0, const Vertex& v1, const Vertex& v2, const Surface& texture,
+                      const Sampler& sampler = {});
 
 private:
     Surface* m_ColorTarget;

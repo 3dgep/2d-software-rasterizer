@@ -11,7 +11,8 @@ namespace rast
 struct Vertex
 {
     Vec2 position;
-    Color color;
+    Color color = Color::White; // White leaves a texture's colors as they are.
+    Vec2 texCoord = {};         // Where the vertex is on the texture: (0, 0) top-left, (1, 1) bottom-right.
 };
 
 } // namespace rast

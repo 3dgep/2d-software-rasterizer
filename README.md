@@ -12,7 +12,7 @@ Every part has a Git tag (`part-01-framebuffer`, `part-02-clipping`, ...) with t
 
 You need CMake 3.28 or newer and a C++23 compiler with `<mdspan>` and `<print>`:
 Visual Studio 2026, GCC 15, or Clang 19 with libc++.
-CMake downloads SDL3 for you.
+CMake downloads SDL3 and stb_image for you.
 
 On Windows:
 

@@ -440,6 +440,8 @@ std::optional<TriangleSetup> SetupTriangle(Vec2 v0, Vec2 v1, Vec2 v2, const Rect
 // Visits every pixel of the setup's box, and writes shade(w0, w1, w2) to the pixels whose
 // center is inside the triangle. w0, w1 and w2 are the edge functions at the pixel center,
 // without the fill rule's bias, so they are exactly proportional to the barycentric coordinates.
+// shade can return std::nullopt instead of a color to discard the pixel: then the pixel keeps
+// the color it has.
 template <typename Shade>
 void RasterizeTriangle(TriangleSetup setup, PixelView pixels, Shade shade)
 {
@@ -459,7 +461,10 @@ void RasterizeTriangle(TriangleSetup setup, PixelView pixels, Shade shade)
             // The pixel center is inside when it's on the inside of all three edges.
             if (w0 >= 0 && w1 >= 0 && w2 >= 0)
             {
-                pixels[x, y] = shade(w0 - e0.bias, w1 - e1.bias, w2 - e2.bias);
+                if (const std::optional<Color> color = shade(w0 - e0.bias, w1 - e1.bias, w2 - e2.bias))
+                {
+                    pixels[x, y] = *color;
+                }
             }
 
             w0 += e0.stepX;
@@ -483,6 +488,14 @@ Color Interpolate(Color c0, Color c1, Color c2, float l0, float l1, float l2)
     };
     return Color{ channel(c0.R(), c1.R(), c2.R()), channel(c0.G(), c1.G(), c2.G()),
                   channel(c0.B(), c1.B(), c2.B()), channel(c0.A(), c1.A(), c2.A()) };
+}
+
+// The product of two colors, channel by channel, as if every channel were a number from 0 to 1.
+// Multiplying with white leaves a color as it is, and multiplying with black makes it black.
+Color Modulate(Color a, Color b)
+{
+    auto channel = [](std::uint8_t x, std::uint8_t y) { return static_cast<std::uint8_t>((x * y + 127) / 255); };
+    return Color{ channel(a.R(), b.R()), channel(a.G(), b.G()), channel(a.B(), b.B()), channel(a.A(), b.A()) };
 }
 
 } // namespace
@@ -520,6 +533,40 @@ void Rasterizer::FillTriangle(const Vertex& v0, const Vertex& v1, const Vertex& 
         const float l2 = static_cast<float>(w2) * inverseArea;
         return Interpolate(c0, c1, c2, l0, l1, l2);
     });
+}
+
+void Rasterizer::FillTriangle(const Vertex& v0, const Vertex& v1, const Vertex& v2, const Surface& texture,
+                              const Sampler& sampler)
+{
+    const auto setup = SetupTriangle(v0.position, v1.position, v2.position, ClipRect(), m_FrontFace, m_CullMode);
+    if (!setup)
+    {
+        return;
+    }
+
+    // The vertices in the same order as the setup's, which may have swapped v1 and v2.
+    const Vertex& s1 = setup->swapped ? v2 : v1;
+    const Vertex& s2 = setup->swapped ? v1 : v2;
+
+    const float inverseArea = 1.0f / static_cast<float>(setup->area);
+    RasterizeTriangle(*setup, m_ColorTarget->Pixels(),
+                      [&](std::int64_t w0, std::int64_t w1, std::int64_t w2) -> std::optional<Color> {
+                          const float l0 = static_cast<float>(w0) * inverseArea;
+                          const float l1 = static_cast<float>(w1) * inverseArea;
+                          const float l2 = static_cast<float>(w2) * inverseArea;
+
+                          // The texture coordinate of the pixel, interpolated like the colors.
+                          const Vec2 texCoord = l0 * v0.texCoord + l1 * s1.texCoord + l2 * s2.texCoord;
+                          const Color texel = Sample(texture, sampler, texCoord);
+                          const Color color = Modulate(texel, Interpolate(v0.color, s1.color, s2.color, l0, l1, l2));
+
+                          // The alpha test: a pixel that is more transparent than opaque is discarded.
+                          if (color.A() < 128)
+                          {
+                              return std::nullopt;
+                          }
+                          return color;
+                      });
 }
 
 } // namespace rast
