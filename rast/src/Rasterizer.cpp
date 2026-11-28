@@ -1,9 +1,11 @@
 #include <rast/Rasterizer.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <limits>
+#include <utility>
 
 namespace rast
 {
@@ -313,6 +315,137 @@ void Rasterizer::FillCircle(Point center, int radius, Color color)
 
         // One row down: (2b + 3)^2 - (2b + 1)^2 = 8(b + 1).
         d += 8 * std::int64_t{ b + 1 };
+    }
+}
+
+namespace
+{
+
+// Vertices are snapped to fixed-point numbers with 8 bits for the fraction: 1/256 of a pixel.
+constexpr int SubpixelBits = 8;
+constexpr std::int64_t SubpixelScale = std::int64_t{ 1 } << SubpixelBits; // 256: one pixel.
+constexpr std::int64_t HalfPixel = SubpixelScale / 2;                     // 128: half a pixel.
+
+struct FixedPoint
+{
+    std::int64_t x;
+    std::int64_t y;
+};
+
+FixedPoint Snap(Vec2 v)
+{
+    constexpr float scale = static_cast<float>(SubpixelScale);
+    return { std::llround(v.x * scale), std::llround(v.y * scale) };
+}
+
+// a / b, rounded down instead of towards zero. b must be positive.
+std::int64_t FloorDiv(std::int64_t a, std::int64_t b)
+{
+    return a >= 0 ? a / b : -CeilDiv(-a, b);
+}
+
+// The edge function of the edge from a to b: positive for points on its right (as seen on the
+// screen, looking from a to b), zero on the edge, negative on its left. In fixed-point units.
+std::int64_t EdgeFunction(FixedPoint a, FixedPoint b, FixedPoint p)
+{
+    return (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+}
+
+// An edge function, ready to be stepped from pixel to pixel.
+struct Edge
+{
+    std::int64_t value; // At the center of the first pixel, with the fill rule's bias.
+    std::int64_t stepX; // Added for every pixel to the right.
+    std::int64_t stepY; // Added for every pixel down.
+};
+
+// The edge from a to b, of a triangle whose vertices go clockwise on the screen, starting at the
+// pixel center `start`. The top-left rule: a pixel center exactly on the edge belongs to the
+// triangle only when the edge is a top edge or a left edge.
+Edge MakeEdge(FixedPoint a, FixedPoint b, FixedPoint start)
+{
+    const std::int64_t dx = b.x - a.x;
+    const std::int64_t dy = b.y - a.y;
+
+    // Going clockwise on the screen, a top edge goes exactly to the right,
+    // and a left edge goes up.
+    const bool topEdge = dy == 0 && dx > 0;
+    const bool leftEdge = dy < 0;
+    const std::int64_t bias = topEdge || leftEdge ? 0 : -1;
+
+    return { EdgeFunction(a, b, start) + bias, -dy * SubpixelScale, dx * SubpixelScale };
+}
+
+} // namespace
+
+void Rasterizer::FillTriangle(Vec2 v0, Vec2 v1, Vec2 v2, Color color)
+{
+    FixedPoint p0 = Snap(v0);
+    FixedPoint p1 = Snap(v1);
+    FixedPoint p2 = Snap(v2);
+
+    // Twice the area of the triangle. Positive when its vertices go clockwise on the screen.
+    const std::int64_t area = EdgeFunction(p0, p1, p2);
+    if (area == 0)
+    {
+        return; // The vertices are on one line: the triangle has no inside.
+    }
+
+    // Front-facing or back-facing, and culled or not.
+    const bool clockwise = area > 0;
+    const bool frontFacing = clockwise == (m_FrontFace == FrontFace::Clockwise);
+    if ((m_CullMode == CullMode::Front && frontFacing) || (m_CullMode == CullMode::Back && !frontFacing))
+    {
+        return;
+    }
+
+    // From here on, the vertices always go clockwise.
+    if (!clockwise)
+    {
+        std::swap(p1, p2);
+    }
+
+    // The bounding box of the triangle, in whole pixels, clipped to the clip rectangle.
+    const Rect bounds{ static_cast<int>(FloorDiv(std::min({ p0.x, p1.x, p2.x }), SubpixelScale)),
+                       static_cast<int>(FloorDiv(std::min({ p0.y, p1.y, p2.y }), SubpixelScale)),
+                       static_cast<int>(CeilDiv(std::max({ p0.x, p1.x, p2.x }), SubpixelScale)),
+                       static_cast<int>(CeilDiv(std::max({ p0.y, p1.y, p2.y }), SubpixelScale)) };
+    const Rect box = Intersect(bounds, ClipRect());
+    if (box.IsEmpty())
+    {
+        return;
+    }
+
+    // Edge i is the edge opposite vertex i. Each one starts at the center of the box's top-left pixel.
+    const FixedPoint start{ box.left * SubpixelScale + HalfPixel, box.top * SubpixelScale + HalfPixel };
+    Edge e0 = MakeEdge(p1, p2, start);
+    Edge e1 = MakeEdge(p2, p0, start);
+    Edge e2 = MakeEdge(p0, p1, start);
+
+    auto pixels = m_ColorTarget->Pixels();
+    for (int y = box.top; y < box.bottom; ++y)
+    {
+        // The values at the first pixel of this row.
+        std::int64_t w0 = e0.value;
+        std::int64_t w1 = e1.value;
+        std::int64_t w2 = e2.value;
+
+        for (int x = box.left; x < box.right; ++x)
+        {
+            // The pixel center is inside when it's on the inside of all three edges.
+            if (w0 >= 0 && w1 >= 0 && w2 >= 0)
+            {
+                pixels[x, y] = color;
+            }
+
+            w0 += e0.stepX;
+            w1 += e1.stepX;
+            w2 += e2.stepX;
+        }
+
+        e0.value += e0.stepY;
+        e1.value += e1.stepY;
+        e2.value += e2.stepY;
     }
 }
 
